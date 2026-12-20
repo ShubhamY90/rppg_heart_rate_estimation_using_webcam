@@ -3,7 +3,7 @@
 > Real-time, contact-free heart rate measurement using Remote Photoplethysmography (rPPG) — directly from a standard webcam, powered by a 3-branch adaptive fusion pipeline combining classical signal processing, a custom-trained BiLSTM, and the RhythmFormer transformer model.
 
 📄 **Technical Report:**  
-**[Read the complete project report (PDF)](https://github.com/ShubhamY90/rppg_heart_rate_estimation_using_webcam/blob/main/docs/rppg_heartrate_estimation.pdf)** (`docs/rppg_heartrate_estimation.pdf`)
+**[Read the complete project report (PDF)](https://github.com/ShubhamY90/rppg_heart_rate_estimation_using_webcam/blob/main/docs/IEEE_Journal_of_Biomedical_and_Health_Informatics_paper.pdf)** (`docs/IEEE_Journal_of_Biomedical_and_Health_Informatics_paper.pdf`)
 
 ---
 
@@ -79,7 +79,7 @@ rppg_heart_rate_estimation_using_webcam/
 │   ├── cnn_lstm/rppg-roi-cheeks-forehead-mae-10-28.py
 │   └── lstm_bilstm/ubfc-lstm-mae-and-rmse-10-04-and-10-65-respective.py
 │
-├── docs/rppg_heartrate_estimation.pdf
+├── docs/IEEE_Journal_of_Biomedical_and_Health_Informatics_paper.pdf
 ├── requirements.txt                ← runtime dependencies
 ├── requirements-experiments.txt    ← + training dependencies
 ├── Makefile                        ← shortcuts: make run, make test-rf, ...
