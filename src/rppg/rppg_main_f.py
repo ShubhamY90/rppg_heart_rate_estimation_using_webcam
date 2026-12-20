@@ -9,11 +9,14 @@ from scipy.fft import fft, fftfreq
 
 # ==============================
 # PATH SETUP
+# All pipeline modules (incl. forehead_and_cheeks.py) live in src/rppg/
+# Model paths come from rppg_paths.py (models/ folder at the repo root)
 # ==============================
-PROJECT_ROOT = os.path.abspath(
-    os.path.join(os.path.dirname(__file__), "..")
-)
-sys.path.insert(0, PROJECT_ROOT)
+RPPG_DIR = os.path.dirname(os.path.abspath(__file__))
+if RPPG_DIR not in sys.path:
+    sys.path.insert(0, RPPG_DIR)
+
+from rppg_paths import RHYTHMFORMER_WEIGHTS
 
 from forehead_and_cheeks import get_rois
 from buffer import SignalBuffer
@@ -34,10 +37,7 @@ BPM_SMOOTHING       = 8       # more smoothing frames
 LOW_CUT             = 0.75
 HIGH_CUT            = 3.0
 RF_FRAMES           = 160
-
-RHYTHMFORMER_WEIGHTS = os.path.join(
-    PROJECT_ROOT, "UBFC-rPPG_RhythmFormer.pth"
-)
+# RHYTHMFORMER_WEIGHTS -> models/rhythmformer/UBFC-rPPG_RhythmFormer.pth
 
 # ==============================
 # SEPARATE SIGNAL BUFFERS
@@ -54,7 +54,7 @@ right_cheek_buffer = SignalBuffer(WINDOW_SECONDS, FPS_INIT)
 # INIT MODELS
 # ==============================
 lstm = LSTMPredictor()
-print("✅ LSTM loaded")
+print(f"✅ LSTM loaded (window = {lstm.window} samples)")
 
 try:
     rf = RhythmFormerPredictor(RHYTHMFORMER_WEIGHTS, fps=FPS_INIT)
@@ -420,7 +420,7 @@ while True:
 
                 # Branch 2: LSTM
                 try:
-                    raw_lstm = lstm.predict(combined_sig)
+                    raw_lstm = lstm.predict(combined_sig, fs)
                     raw_lstm = harmonic_safe_bpm(raw_lstm, last_bpm)
                     bpm_lstm, bpm_lstm_history = smooth_branch(
                         raw_lstm, bpm_lstm_history, max_jump=12
@@ -603,8 +603,9 @@ while True:
 
     if not forehead_buffer.ready():
         fh, fw = frame.shape[:2]
+        # progress = how full the forehead buffer is
         pct = min(200, int(
-            (len(timestamps) / (WINDOW_SECONDS * FPS_INIT)) * 200
+            (len(forehead_buffer.R) / forehead_buffer.maxlen) * 200
         ))
         cv2.rectangle(frame,
                       (30, fh-30), (230, fh-15),

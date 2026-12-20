@@ -1,11 +1,18 @@
+import os
+import sys
+
 import cv2
 import mediapipe as mp
-import os
-import urllib.request
-
 import numpy as np
 from mediapipe.tasks import python
 from mediapipe.tasks.python import vision
+
+# Make sibling modules importable however this file is launched
+_HERE = os.path.dirname(os.path.abspath(__file__))
+if _HERE not in sys.path:
+    sys.path.insert(0, _HERE)
+
+from rppg_paths import ensure_face_landmarker, load_face_landmarker_bytes
 
 # ==============================
 # PARAMETERS
@@ -18,19 +25,12 @@ GLASSES_THRESHOLD = 0.15      # if more than 15% non-skin in eye region → glas
 # ==============================
 
 
-MODEL_URL = "https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task"
-MODEL_PATH = "face_landmarker.task"
-
-def ensure_model():
-    if not os.path.exists(MODEL_PATH):
-        print("Downloading MediaPipe face landmark model...")
-        urllib.request.urlretrieve(MODEL_URL, MODEL_PATH)
-        print("Download complete.")
-
-ensure_model()
+# Model now lives in models/mediapipe/face_landmarker.task (absolute path,
+# independent of the folder you run from). Downloaded automatically.
+MODEL_PATH = ensure_face_landmarker()
 
 base_options = python.BaseOptions(
-    model_asset_path="face_landmarker.task"
+    model_asset_buffer=load_face_landmarker_bytes()
 )
 
 options = vision.FaceLandmarkerOptions(

@@ -1,32 +1,31 @@
 # rPPG Heart Rate Estimation via Webcam
 
-> Real-time, contact-free heart rate measurement using Remote Photoplethysmography (rPPG) — directly from a standard webcam, powered by a 3-branch adaptive fusion pipeline combining classical signal processing, a custom-trained LSTM, and the RhythmFormer transformer model.
+> Real-time, contact-free heart rate measurement using Remote Photoplethysmography (rPPG) — directly from a standard webcam, powered by a 3-branch adaptive fusion pipeline combining classical signal processing, a custom-trained BiLSTM, and the RhythmFormer transformer model.
 
 📄 **Technical Report:**  
-**[Read the complete project report (PDF)](https://github.com/ShubhamY90/rppg_heart_rate_estimation_using_webcam/blob/main/rppg_heartrate_estimation.pdf)**
-
+**[Read the complete project report (PDF)](https://github.com/ShubhamY90/rppg_heart_rate_estimation_using_webcam/blob/main/docs/rppg_heartrate_estimation.pdf)** (`docs/rppg_heartrate_estimation.pdf`)
 
 ---
 
 ## 📋 Table of Contents
 
 1. [Overview](#overview)
-2. [Pipeline Architecture — Fusion (`rppg_main_f.py`)](#pipeline-architecture--fusion-rppg_main_fpy)
-3. [Signal-Processing-Only Pipeline (`rppg_main.py`)](#signal-processing-only-pipeline-rppg_mainpy)
-4. [Models Used](#models-used)
-   - [LSTM (custom-trained on UBFC)](#1-lstm-model--rppg_lstm_modelkeras)
-   - [RhythmFormer Transformer](#2-rhythmformer-transformer--ubfc-rppg_rhythmformerpth)
-5. [Face Detection — MediaPipe FaceMesh](#face-detection--mediapipe-facemesh)
-6. [Signal Processing Pipeline](#signal-processing-pipeline)
-7. [File-by-File Role Reference](#file-by-file-role-reference)
-8. [Test Utilities](#test-utilities)
-9. [Installation & Running](#installation--running)
-   - [macOS](#macos)
-   - [Windows](#windows)
-10. [Known Notes & Tips](#known-notes--tips)
+2. [Repository Structure](#repository-structure)
+3. [Quick Start](#quick-start)
+4. [Pipeline Architecture — Fusion](#pipeline-architecture--fusion-srcrppgrppg_main_fpy)
+5. [Signal-Processing-Only Pipeline](#signal-processing-only-pipeline-srcrppgrppg_mainpy)
+6. [Models Used](#models-used)
+7. [Face Detection — MediaPipe FaceMesh](#face-detection--mediapipe-facemesh)
+8. [Signal Processing Pipeline](#signal-processing-pipeline)
+9. [File-by-File Role Reference](#file-by-file-role-reference)
+10. [Test Utilities & Evaluation](#test-utilities--evaluation)
+11. [Training Experiments](#training-experiments)
+12. [Installation & Running](#installation--running) — [macOS](#macos) · [Windows](#windows)
+13. [Makefile & restructure.ps1](#makefile--restructureps1)
+14. [Known Notes & Tips](#known-notes--tips)
+15. [Known Limitations](#known-limitations)
 
 ---
-
 
 ## Overview
 
@@ -37,14 +36,85 @@ The system runs **three independent branches** in parallel and dynamically fuses
 | Branch | Method | Model File |
 |--------|--------|-----------|
 | 1 | POS + CHROM signal processing + FFT | *(algorithmic — no weights)* |
-| 2 | LSTM neural network | `rppg_lstm_model.keras` |
-| 3 | RhythmFormer Vision Transformer | `UBFC-rPPG_RhythmFormer.pth` |
+| 2 | BiLSTM neural network | `models/bilstm/rppg_lstm_model.keras` |
+| 3 | RhythmFormer transformer | `models/rhythmformer/UBFC-rPPG_RhythmFormer.pth` |
 
-Dynamic weights are computed per-frame based on **signal-to-noise ratio (SNR)** and **branch agreement**, so the fusion adapts automatically to signal quality.
+Dynamic weights are computed every second based on **signal-to-noise ratio (SNR)** and **branch agreement**, so the fusion adapts automatically to signal quality.
 
 ---
 
-## Pipeline Architecture — Fusion (`rppg/rppg_main_f.py`)
+## Repository Structure
+
+```
+rppg_heart_rate_estimation_using_webcam/
+├── src/rppg/                       ← application code (the live pipeline)
+│   ├── rppg_main_f.py              ← MAIN: 3-branch fusion pipeline (run this)
+│   ├── rppg_main.py                ← ALT:  signal-processing-only pipeline
+│   ├── rppg_paths.py               ← NEW: every file path in one place
+│   ├── forehead_and_cheeks.py      ← face detection + ROI extraction (moved here from scripts/)
+│   ├── buffer.py                   ← SignalBuffer (rolling R, G, B)
+│   ├── signal_processing.py        ← bandpass_filter(), estimate_bpm()
+│   ├── chrom.py                    ← chrom_signal()
+│   ├── fusion.py                   ← dynamic_fusion_3branch()
+│   ├── model_predictor.py          ← LSTMPredictor (BiLSTM wrapper)
+│   ├── rhythmformer_predictor.py   ← RhythmFormer architecture + predictor
+│   └── __init__.py
+│
+├── models/                         ← trained weights (never modified by the code)
+│   ├── bilstm/rppg_lstm_model.keras        ← Trial 2 BiLSTM — used by the pipeline
+│   ├── lstm/lstm_rppg_model.h5             ← Trial 1 LSTM — kept for reference
+│   ├── rhythmformer/UBFC-rPPG_RhythmFormer.pth
+│   └── mediapipe/face_landmarker.task      ← auto-downloaded on first run (git-ignored)
+│
+├── scripts/                        ← stand-alone checks / demos
+│   ├── webcam_test.py              ← does the webcam open?
+│   ├── roi_demo.py                 ← simple forehead box with MediaPipe
+│   ├── forehead_and_cheeks.py      ← full ROI demo (runs src/rppg/forehead_and_cheeks.py)
+│   └── inspect_model.py            ← print RhythmFormer checkpoint structure
+│
+├── tests/
+│   └── test_rhythmformer.py        ← RhythmFormer evaluation on UBFC-rPPG (MAE/RMSE/r)
+│
+├── experiments/                    ← training scripts (converted Kaggle notebooks)
+│   ├── cnn_lstm/rppg-roi-cheeks-forehead-mae-10-28.py
+│   └── lstm_bilstm/ubfc-lstm-mae-and-rmse-10-04-and-10-65-respective.py
+│
+├── docs/rppg_heartrate_estimation.pdf
+├── requirements.txt                ← runtime dependencies
+├── requirements-experiments.txt    ← + training dependencies
+├── Makefile                        ← shortcuts: make run, make test-rf, ...
+└── restructure.ps1                 ← one-time script that created this layout
+```
+
+All paths are resolved in **`src/rppg/rppg_paths.py`** relative to the repository, so **every script works from any folder**. To use a model stored elsewhere, set an environment variable:
+
+| Variable | Default |
+|----------|---------|
+| `RPPG_LSTM_MODEL` | `models/bilstm/rppg_lstm_model.keras` |
+| `RPPG_RHYTHMFORMER_WEIGHTS` | `models/rhythmformer/UBFC-rPPG_RhythmFormer.pth` |
+| `RPPG_FACE_LANDMARKER` | `models/mediapipe/face_landmarker.task` |
+| `UBFC_DATASET_PATH` | *(none)* — UBFC-rPPG folder for the test and experiments |
+| `RPPG_OUTPUT_DIR` | `/kaggle/working` on Kaggle, else `outputs/<experiment>` |
+
+Check that everything is in place with:
+
+```bash
+python src/rppg/rppg_paths.py
+```
+
+---
+
+## Quick Start
+
+```bash
+pip install -r requirements.txt
+python src/rppg/rppg_paths.py        # all model files should show [OK ] (MediaPipe is downloaded on first run)
+python src/rppg/rppg_main_f.py       # full 3-branch fusion — press Q to quit
+```
+
+---
+
+## Pipeline Architecture — Fusion (`src/rppg/rppg_main_f.py`)
 
 This is the **primary, recommended entry point** and runs the full 3-branch fusion system.
 
@@ -52,7 +122,7 @@ This is the **primary, recommended entry point** and runs the full 3-branch fusi
 Webcam Frame
      │
      ▼
-[forehead_and_cheeks.py] ── MediaPipe FaceMesh (468 landmarks)
+[src/rppg/forehead_and_cheeks.py] ── MediaPipe FaceMesh (468 landmarks)
      │  Detects: forehead ROI, left cheek ROI, right cheek ROI
      │  Also: glasses detection, skin quality check, tilt correction
      │
@@ -71,7 +141,7 @@ Forehead Buffer    Left Cheek Buffer  Right Cheek Buffer
                    ┌─────────────────────────────────┼──────────────────────────┐
                    ▼                                 ▼                          ▼
           [BRANCH 1]                         [BRANCH 2]                 [BRANCH 3]
-     POS + FFT  &  CHROM + FFT           LSTM Predictor             RhythmFormer
+     POS + FFT  &  CHROM + FFT           BiLSTM Predictor           RhythmFormer
      signal_processing.py               model_predictor.py         rhythmformer_predictor.py
      → bpm_signal, bpm_chrom            → bpm_lstm                 → bpm_rf
                    │                                 │                          │
@@ -116,57 +186,58 @@ Stress   : 12/100 [LOW]
 
 ---
 
-## Signal-Processing-Only Pipeline (`rppg/rppg_main.py`)
+## Signal-Processing-Only Pipeline (`src/rppg/rppg_main.py`)
 
-This is a **lightweight alternative** for anyone who wants to test rPPG without loading neural network models. It uses **only the forehead ROI** and runs the POS algorithm + bandpass filter + FFT.
+This is a **lightweight alternative** for anyone who wants to test rPPG without loading neural network models. It uses **only the forehead ROI** and a single projection + bandpass filter + FFT.
+
+> Note: the code comments in this file say "POS", but the projection it computes (`X = 3R − 2G`, `Y = 1.5R + G − 1.5B`) is the **CHROM** projection. The behaviour is unchanged; only this description has been corrected.
 
 Use this if:
-- You don't have PyTorch / TensorFlow installed
+- You don't have PyTorch / TensorFlow installed (it only needs OpenCV, MediaPipe, NumPy and SciPy)
 - You want to validate that the webcam and face detection are working before running the full pipeline
 - You are debugging signal quality
 
 ```
-Webcam → MediaPipe FaceMesh → Forehead mask → RG B mean
-      → POS algorithm → normalize → bandpass → FFT → BPM
+Webcam → MediaPipe FaceMesh → Forehead mask → mean R, G, B
+      → CHROM-style projection → normalize → bandpass → FFT → BPM
 ```
 
-Run it with:
 ```bash
-python rppg/rppg_main.py
+python src/rppg/rppg_main.py
 ```
 
 ---
 
 ## Models Used
 
-### 1. LSTM Model — `rppg_lstm_model.keras`
+### 1. BiLSTM Model — `models/bilstm/rppg_lstm_model.keras`
 
 | Property | Detail |
 |----------|--------|
-| **Framework** | TensorFlow / Keras |
-| **Architecture** | LSTM (Long Short-Term Memory) recurrent neural network |
-| **Trained on** | UBFC-rPPG dataset (University of Burgundy Franche-Comté) |
-| **Input** | 150-sample normalized rPPG signal window (shape `[1, 150, 1]`) |
+| **Framework** | TensorFlow / Keras 3 |
+| **Architecture** | BiLSTM(64, return_sequences) → Dropout(0.3) → BiLSTM(32) → Dropout(0.3) → Dense(32, ReLU) → Dense(1) |
+| **Training script** | `experiments/lstm_bilstm/…` (Trial 2) |
+| **Trained on** | UBFC-rPPG, POS signal from forehead + cheeks, bandpass 1.0–3.0 Hz, Huber loss |
+| **Input** | Normalized rPPG window. The length is **read from the model** (`[1, 300, 1]` = 10 s at 30 fps for Trial 2) |
 | **Output** | Single BPM value (regression) |
-| **File** | `rppg_lstm_model.keras` (root of project) |
 
-The LSTM is trained to learn **temporal patterns in the rPPG waveform** that correspond to a given heart rate. It receives the last 150 samples of the combined, filtered rPPG signal (normalized to zero-mean, unit-variance), and directly regresses the BPM.  
-This model was trained by us on the UBFC-rPPG benchmark dataset, which provides GT heart rates synchronized with RGB video from a webcam.
+**Wrapper:** `src/rppg/model_predictor.py` → `LSTMPredictor`. It takes the last *window ÷ 30* seconds of the live signal and resamples them to the model's window length, so the network gets the same 10 s window it was trained on even when the webcam isn't at exactly 30 fps. (The previous version always sent 150 samples, which didn't match the 300-sample training windows.)
 
-**Wrapper:** `rppg/model_predictor.py` → `LSTMPredictor` class
+### 1b. Trial-1 LSTM — `models/lstm/lstm_rppg_model.h5`
+
+LSTM(32) → Dense(16) → Dense(1) on 300 frames of raw green-channel signal (Trial 1 in the same experiment script). It is **kept for reference only** — the live pipeline does not use it.
 
 ---
 
-### 2. RhythmFormer Transformer — `UBFC-rPPG_RhythmFormer.pth`
+### 2. RhythmFormer Transformer — `models/rhythmformer/UBFC-rPPG_RhythmFormer.pth`
 
 | Property | Detail |
 |----------|--------|
 | **Framework** | PyTorch |
-| **Architecture** | RhythmFormer — a spatiotemporal Vision Transformer for rPPG |
+| **Architecture** | RhythmFormer — hierarchical spatiotemporal transformer for rPPG |
 | **Trained on** | UBFC-rPPG dataset |
 | **Input** | 160 consecutive webcam frames, each resized to 128×128 RGB (shape `[1, 3, 160, 128, 128]`) |
 | **Output** | Waveform of length 160; converted to BPM via FFT |
-| **File** | `UBFC-rPPG_RhythmFormer.pth` (root of project) |
 | **Warmup** | Requires 160 frames (≈5 s) before the first prediction |
 
 #### How RhythmFormer works
@@ -187,7 +258,7 @@ RhythmFormer is a hierarchical spatiotemporal transformer architecture:
 
 5. **BPM estimation** — the output waveform is detrended, normalized, bandpass-filtered (0.7–3.5 Hz), and the dominant FFT peak in `[0.7, 3.5]` Hz is converted to BPM.
 
-**Wrapper:** `rppg/rhythmformer_predictor.py` → `RhythmFormerPredictor` class
+**Wrapper:** `src/rppg/rhythmformer_predictor.py` → `RhythmFormerPredictor` class
 
 ---
 
@@ -218,7 +289,7 @@ The project uses **MediaPipe FaceLandmarker** (Tasks API), which runs in two pha
 - A **hybrid HSV + YCrCb skin detection** is applied inside each ROI to filter out hair, glasses, and background pixels.
 - If the skin coverage falls below a threshold, alerts are shown and measurement is paused.
 
-**Model file:** `rppg/face_landmarker.task` (auto-downloaded if missing)
+**Model file:** `models/mediapipe/face_landmarker.task` (downloaded automatically on first run, see `src/rppg/rppg_paths.py`)
 
 ---
 
@@ -260,7 +331,7 @@ sig = Xs - α·Ys
 ```
 CHROM is more robust to motion artifacts and provides a secondary estimate (`bpm_chrom`) shown on the HUD but not fused.
 
-### Dynamic Fusion Weights (`rppg/fusion.py`)
+### Dynamic Fusion Weights (`src/rppg/fusion.py`)
 
 ```
 SNR  (computed from combined_sig FFT)
@@ -288,84 +359,73 @@ BPM_final = w_SP·SP + w_LSTM·LSTM + w_RF·RF
 
 ## File-by-File Role Reference
 
-```
-ROI/
-├── rppg/
-│   ├── rppg_main_f.py          ← MAIN: Full 3-branch fusion pipeline (run this)
-│   ├── rppg_main.py            ← ALT:  Signal-processing-only (no neural nets)
-│   ├── forehead_and_cheeks.py  ← Face detection + ROI extraction via MediaPipe
-│   ├── buffer.py               ← SignalBuffer: rolling deque for R, G, B channels
-│   ├── signal_processing.py    ← bandpass_filter() + estimate_bpm() utilities
-│   ├── chrom.py                ← chrom_signal() — standalone CHROM algorithm
-│   ├── model_predictor.py      ← LSTMPredictor: loads .keras model, runs inference
-│   ├── rhythmformer_predictor.py ← RhythmFormerPredictor + full model definition
-│   ├── fusion.py               ← dynamic_fusion_3branch(): SNR-adaptive weighting
-│   └── face_landmarker.task    ← MediaPipe binary model (auto-downloaded)
-│
-├── rppg_lstm_model.keras       ← Trained LSTM weights (TensorFlow/Keras)
-├── UBFC-rPPG_RhythmFormer.pth  ← Trained RhythmFormer weights (PyTorch)
-│
-├── inspect_model.py            ← TEST: print RhythmFormer checkpoint keys/shapes
-├── webcam_test.py              ← TEST: verify webcam opens and streams
-├── roi_demo.py                 ← TEST: live forehead ROI box using MediaPipe
-│
-└── requirements.txt            ← Full dependency list
-```
-
-### Module details
-
 | File | Role |
 |------|------|
-| `rppg_main_f.py` | Entry point for the full system. Opens webcam, orchestrates ROI extraction, fills buffers, runs all three branches, calls fusion, computes confidence + stress, draws HUD and waveform. |
-| `rppg_main.py` | Simplified entry point. Only forehead ROI, only POS algorithm, no neural network models. Good for debugging. |
-| `forehead_and_cheeks.py` | Loads MediaPipe FaceLandmarker. Provides `get_rois(frame)` which returns dict of binary masks for forehead, left cheek, right cheek; skin quality ratios; glasses flag; alert messages. |
-| `buffer.py` | `SignalBuffer` stores rolling windows of mean R, G, B values per ROI. `ready()` returns True once filled to `window_seconds × fps` samples. |
-| `signal_processing.py` | `bandpass_filter()` — 3rd-order Butterworth zero-phase filter. `estimate_bpm()` — FFT-based peak frequency → BPM. |
-| `chrom.py` | `chrom_signal()` — standalone CHROM rPPG extraction. Also used inline inside `rppg_main_f.py`. |
-| `model_predictor.py` | `LSTMPredictor` loads `rppg_lstm_model.keras` and exposes `predict(signal)` → BPM float. |
-| `rhythmformer_predictor.py` | Defines the full RhythmFormer architecture (FusionStem, Attention3D, MLP3D, TransformerBlock, Stage, RhythmFormer). `RhythmFormerPredictor` manages the frame buffer, loads weights, and exposes `add_frame()` / `predict()`. |
-| `fusion.py` | `dynamic_fusion_3branch()` — computes live SNR from the filtered signal, sets adaptive weights for all three branches, handles missing RhythmFormer, normalizes weights, returns fused BPM + per-branch weights + SNR. |
+| `src/rppg/rppg_main_f.py` | Entry point for the full system. Opens webcam, orchestrates ROI extraction, fills buffers, runs all three branches, calls fusion, computes confidence + stress, draws HUD and waveform. |
+| `src/rppg/rppg_main.py` | Simplified entry point. Only forehead ROI, one projection, no neural network models. Good for debugging. |
+| `src/rppg/rppg_paths.py` | **New.** Resolves every path (repo root, `models/…`, MediaPipe model) from its own location, supports environment-variable overrides, downloads `face_landmarker.task` when missing, and gives clear errors for missing weights. Run it directly to check your setup. |
+| `src/rppg/forehead_and_cheeks.py` | Loads MediaPipe FaceLandmarker. Provides `get_rois(frame)` which returns binary masks for forehead, left cheek and right cheek, skin-quality ratios, a glasses flag and alert messages. **Moved here from `scripts/`** because the pipelines import it. |
+| `src/rppg/buffer.py` | `SignalBuffer` stores rolling windows of mean R, G, B values per ROI. `ready()` returns True once filled to `window_seconds × fps` samples. |
+| `src/rppg/signal_processing.py` | `bandpass_filter()` — 3rd-order Butterworth zero-phase filter. `estimate_bpm()` — FFT-based peak frequency → BPM. |
+| `src/rppg/chrom.py` | `chrom_signal()` — standalone CHROM rPPG extraction (the main pipeline has its own inline copy). |
+| `src/rppg/model_predictor.py` | `LSTMPredictor` loads `models/bilstm/rppg_lstm_model.keras` and exposes `predict(signal, fps=None)` → BPM float. |
+| `src/rppg/rhythmformer_predictor.py` | Full RhythmFormer architecture (FusionStem, Attention3D, MLP3D, TransformerBlock, Stage, RhythmFormer). `RhythmFormerPredictor` manages the frame buffer, loads weights and exposes `add_frame()` / `predict()`. |
+| `src/rppg/fusion.py` | `dynamic_fusion_3branch()` — live SNR, adaptive weights, missing-RhythmFormer handling, normalization → fused BPM + weights + SNR. |
+| `scripts/forehead_and_cheeks.py` | Thin launcher for the ROI demo in `src/rppg/forehead_and_cheeks.py`. |
+| `scripts/roi_demo.py`, `scripts/webcam_test.py`, `scripts/inspect_model.py` | Environment checks (see below). |
+| `tests/test_rhythmformer.py` | Offline RhythmFormer evaluation on UBFC-rPPG. |
+| `experiments/…` | Training scripts for the CNN-LSTM, LSTM and BiLSTM models. |
 
 ---
 
-## Test Utilities
+## Test Utilities & Evaluation
 
-Before running the full pipeline, use these three scripts to verify your environment step-by-step.
+Run these from the repository root to check your setup step by step (they also work from any other folder).
 
-### 1. `inspect_model.py` — Verify RhythmFormer Checkpoint
+| Step | Command | Confirms |
+|------|---------|----------|
+| 0 | `python src/rppg/rppg_paths.py` | All model files are where the code expects them |
+| 1 | `python scripts/webcam_test.py` | Webcam index 0 opens and streams (Q to quit) |
+| 2 | `python scripts/inspect_model.py` | RhythmFormer checkpoint loads; prints keys/shapes (`module.` prefixes are stripped by the loader). Optional: pass another `.pth` path |
+| 3 | `python scripts/roi_demo.py` | MediaPipe is installed and your face is detected (simple forehead box) |
+| 4 | `python scripts/forehead_and_cheeks.py` | Full forehead + cheek ROIs, skin ratios and glasses detection |
+
+### RhythmFormer evaluation on UBFC-rPPG — `tests/test_rhythmformer.py`
+
+Runs the pre-trained RhythmFormer on every `subjectN/vid.avi` in a UBFC-rPPG folder using non-overlapping 160-frame clips and reports MAE, RMSE and Pearson r per subject and overall.
 
 ```bash
-python inspect_model.py
+python tests/test_rhythmformer.py --dataset /path/to/UBFC-rPPG
+# options: --subjects subject1 subject3   --stride 80   --device cuda|mps|cpu
+#          --weights other.pth   (default: models/rhythmformer/UBFC-rPPG_RhythmFormer.pth)
 ```
 
-Loads `UBFC-rPPG_RhythmFormer.pth` with PyTorch and prints the top-level keys, tensor shapes, and any nested dict structure. Use this to confirm:
-- The `.pth` file downloaded correctly and is not corrupted
-- The checkpoint structure matches what `rhythmformer_predictor.py` expects (keys prefixed with `module.` get stripped automatically)
+The dataset can also be given via `UBFC_DATASET_PATH`. The ground-truth reader handles UBFC's 3-row `ground_truth.txt` layout (PPG / HR / time); the previous version read it as columns and picked up only 3 values.
 
 ---
 
-### 2. `webcam_test.py` — Verify Webcam Access
+## Training Experiments
+
+Both scripts are converted Kaggle notebooks. They still run unchanged on Kaggle and can now also run locally:
 
 ```bash
-python webcam_test.py
+pip install -r requirements-experiments.txt
+
+# macOS / Linux
+export UBFC_DATASET_PATH=/path/to/UBFC-rPPG
+# Windows (PowerShell)
+$env:UBFC_DATASET_PATH = "C:\data\UBFC-rPPG"
+
+python experiments/lstm_bilstm/ubfc-lstm-mae-and-rmse-10-04-and-10-65-respective.py
+python experiments/cnn_lstm/rppg-roi-cheeks-forehead-mae-10-28.py
 ```
 
-Opens webcam index `0` (default), displays a live feed in a window. If the window doesn't open or you see `ERROR: Webcam cannot be opened`, fix your camera driver / permissions before running the main pipeline. Press **Q** to quit.
+| Script | Trains | Output (in `RPPG_OUTPUT_DIR`, default `outputs/<name>/`) |
+|--------|--------|------|
+| `experiments/lstm_bilstm/…` | Trial 1: LSTM on raw green signal · Trial 2: BiLSTM on POS signal | `lstm_rppg_model.h5`, `rppg_lstm_model.keras` |
+| `experiments/cnn_lstm/…` | TimeDistributed CNN + LSTM on 36×36 forehead/cheek crops (150-frame windows) | `rppg_train_data.npz`, `rppg_test_data.npz`, `final_rppg_cnn_lstm_model.h5` |
 
----
-
-### 3. `roi_demo.py` — Verify MediaPipe Face Detection & ROI
-
-```bash
-python roi_demo.py
-```
-
-Loads the MediaPipe FaceLandmarker and draws a **forehead bounding rectangle** in real time. Use this to confirm:
-- MediaPipe is installed and the model file is accessible
-- Your face is being detected and landmarks are stable
-- The ROI is roughly in the right position on your forehead
-
-Press **Q** to quit.
+Training writes to `outputs/`, never to `models/`. To use a newly trained BiLSTM in the app, copy it to `models/bilstm/` or set `RPPG_LSTM_MODEL`. The BiLSTM script's signal-processing baseline step was moved after the cell that creates `data_windows_fixed`; before that, running the script top to bottom crashed with a `NameError`.
 
 ---
 
@@ -375,117 +435,84 @@ Press **Q** to quit.
 
 **Recommended Python: 3.10 or 3.11** (TensorFlow and MediaPipe are best tested here).
 
-#### 1. Clone the repository
-
 ```bash
 git clone https://github.com/ShubhamY90/rppg_heart_rate_estimation_using_webcam
+cd rppg_heart_rate_estimation_using_webcam
 
-```
-
-#### 2. Create and activate a virtual environment
-
-```bash
 python3 -m venv .venv
 source .venv/bin/activate
-```
 
-#### 3. Install core dependencies
-
-```bash
 pip install --upgrade pip
-pip install opencv-python mediapipe tensorflow torch torchvision scipy numpy
+pip install -r requirements.txt               # app
+pip install -r requirements-experiments.txt   # optional: training scripts
+
+python src/rppg/rppg_paths.py       # check model files
+python scripts/webcam_test.py       # webcam works
+python scripts/inspect_model.py     # PyTorch checkpoint loads
+python scripts/roi_demo.py          # MediaPipe detects your face
+
+python src/rppg/rppg_main_f.py      # full fusion pipeline
+python src/rppg/rppg_main.py        # optional: signal-processing only
 ```
 
-> **Protobuf note (macOS):** If you see an `ImportError` about protobuf, run:
-> ```bash
-> pip install "protobuf>=3.20,<4" --upgrade
-> ```
+**Camera permissions:** System Settings → Privacy & Security → Camera → allow your terminal app (Terminal / iTerm2 / VS Code).
 
-#### 4. Run the test utilities (recommended first-time check)
-
-```bash
-python webcam_test.py          # confirm webcam works
-python inspect_model.py        # confirm PyTorch checkpoint loads
-python roi_demo.py             # confirm MediaPipe detects your face
-```
-
-#### 5. Run the full fusion pipeline
-
-```bash
-python rppg/rppg_main_f.py
-```
-
-#### 5b. (Optional) Run the signal-processing-only pipeline
-
-```bash
-python rppg/rppg_main.py
-```
-
-#### Camera permissions on macOS
-
-Go to **System Settings → Privacy & Security → Camera** and make sure your terminal app (Terminal / iTerm2 / VS Code) is allowed.
+> If you see a protobuf `ImportError`, reinstall protobuf in the version MediaPipe asks for: `pip install --force-reinstall mediapipe`.
 
 ---
 
 ### Windows
 
-**Recommended Python: 3.10** (install from [python.org](https://python.org) — check *Add to PATH*).
+**Recommended Python: 3.10 or 3.11** (from [python.org](https://python.org) — check *Add to PATH*).
 
-#### 1. Clone the repository
-
-```cmd
+```powershell
 git clone https://github.com/ShubhamY90/rppg_heart_rate_estimation_using_webcam
+cd rppg_heart_rate_estimation_using_webcam
 
-```
-
-#### 2. Create and activate a virtual environment
-
-```cmd
 python -m venv .venv
 .venv\Scripts\activate
+
+python -m pip install --upgrade pip
+pip install -r requirements.txt
+pip install -r requirements-experiments.txt   # optional
+
+python src\rppg\rppg_paths.py
+python scripts\webcam_test.py
+python scripts\inspect_model.py
+python scripts\roi_demo.py
+
+python src\rppg\rppg_main_f.py
+python src\rppg\rppg_main.py
 ```
 
-#### 3. Install core dependencies
+> **Windows notes**
+> - TensorFlow needs the **Microsoft Visual C++ Redistributable**.
+> - For NVIDIA GPU acceleration of PyTorch: `pip install torch --index-url https://download.pytorch.org/whl/cu121`
+> - If PowerShell blocks `activate`, run `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned` once.
 
-```cmd
-pip install --upgrade pip
-pip install opencv-python mediapipe tensorflow torch torchvision scipy numpy
-```
+**Camera permissions:** Settings → Privacy & Security → Camera → enable access for desktop apps / your terminal.
 
-> **Windows-specific notes:**
-> - `tensorflow` on Windows requires **Microsoft Visual C++ Redistributable** — download from Microsoft if not already installed.
-> - If you have an NVIDIA GPU and want GPU acceleration for PyTorch, install the CUDA-enabled build:
->   ```cmd
->   pip install torch torchvision --index-url https://download.pytorch.org/whl/cu121
->   ```
-> - If you see a protobuf error, run:
->   ```cmd
->   pip install "protobuf>=3.20,<4" --upgrade
->   ```
+---
 
-#### 4. Run the test utilities
+## Makefile & restructure.ps1
 
-```cmd
-python webcam_test.py
-python inspect_model.py
-python roi_demo.py
-```
+Both files were added with the repository restructuring.
 
-#### 5. Run the full fusion pipeline
+**`restructure.ps1`** — a one-time PowerShell migration that created `src/`, `models/`, `experiments/`, `scripts/`, `tests/` and `docs/` and moved the old root-level files into them (`make restructure` runs the same moves and stops instead of overwriting a file that already exists). **The layout already exists, so you don't need to run it again.**
 
-```cmd
-python rppg/rppg_main_f.py
-```
+**`Makefile`** — shortcuts for the commands above (needs `make`; on Windows e.g. `choco install make` or Git Bash):
 
-#### 5b. (Optional) Run the signal-processing-only pipeline
+| Command | Runs |
+|---------|------|
+| `make install` / `make install-exp` | install runtime / training dependencies |
+| `make check-paths` | `python src/rppg/rppg_paths.py` |
+| `make webcam` · `make roi-demo` · `make roi` · `make inspect` | the check scripts |
+| `make run` | full fusion pipeline |
+| `make run-sp` | signal-processing-only pipeline |
+| `make test-rf DATASET=/path/to/UBFC-rPPG` | RhythmFormer evaluation |
+| `make restructure` | one-time layout migration (Windows/PowerShell, already done) |
 
-```cmd
-python rppg/rppg_main.py
-```
-
-#### Camera permissions on Windows
-
-Windows may show a camera permission dialog the first time. If the camera access is blocked, go to **Settings → Privacy & Security → Camera** and enable access for your terminal / IDE.
+Use another interpreter with e.g. `make run PYTHON=python3`.
 
 ---
 
@@ -494,14 +521,28 @@ Windows may show a camera permission dialog the first time. If the camera access
 | Situation | Tip |
 |-----------|-----|
 | **RhythmFormer shows "warming (X/160)"** | Normal — it needs 160 frames (~5 s) before its first prediction. |
-| **BPM jumps wildly at start** | The 15 s signal buffer must fill first. The progress bar at the bottom shows warmup status. |
+| **BPM jumps wildly at start** | The 15 s signal buffer must fill first. The progress bar at the bottom shows how full it is. |
+| **`FileNotFoundError: … not found at models/…`** | A weights file isn't where the code expects it. Run `python src/rppg/rppg_paths.py` to see which one. |
+| **First run is slow / needs internet** | `face_landmarker.task` (~4 MB) is downloaded to `models/mediapipe/`. An old copy at the repo root or in `src/rppg/` is reused instead. |
 | **Glasses detected warning** | Glasses absorb or reflect light and reduce accuracy. Remove them or accept reduced precision. |
 | **"Move hair from forehead"** | Hair inside the forehead ROI introduces noise. Pull hair back or adjust your position. |
 | **Low SNR (red indicator)** | Improve lighting — a bright, even, front-facing light source dramatically improves signal quality. |
 | **Stress indicator locked at "calibrating"** | The stress baseline takes 30 s of readings to establish. Sit still for the first 30 s. |
 | **Face not detected on tilt** | FaceMesh handles moderate tilt. Extreme angles (>45°) may cause detection loss. |
-| **macOS M1/M2 chips** | RhythmFormer runs on CPU by default (`device='cpu'`). MPS (Metal) support can be enabled in `rhythmformer_predictor.py` if needed. |
-| **Script path issues** | Run scripts from the project root (`ROI/`) — the path setup in each file uses relative imports anchored to `__file__`. |
+| **RhythmFormer prints "Missing keys"** | Weights load with `strict=False`; any missing layers keep random weights. A non-zero count means the architecture and checkpoint don't fully match — check with `scripts/inspect_model.py`. |
+| **macOS M1/M2 chips** | RhythmFormer runs on CPU (`device='cpu'` in `rhythmformer_predictor.py`). `tests/test_rhythmformer.py --device mps` uses Metal. |
+| **Working directory** | Doesn't matter any more — all paths are resolved from the files' own locations. |
+
+---
+
+## Known Limitations
+
+These were found while updating the code for the new layout. They were **left unchanged** because fixing them would change the models' behaviour or invalidate the reported results:
+
+- **RhythmFormer input:** the live pipeline and the test feed the **whole frame** resized to 128×128, not a face crop. RhythmFormer is normally run on face crops, so accuracy is likely lower than the paper's.
+- **CNN-LSTM experiment:** `normalize_windows()` writes float values into an `np.empty_like` copy of the **uint8** array, so the normalized values are truncated to integers before training. `best_rppg_model1.h5` is printed but never saved (no checkpoint callback).
+- **Trial-1 LSTM labels:** `load_ground_truth()` in Trial 1 averages the **whole** `ground_truth.txt` (PPG + HR + timestamps), not just the HR row.
+- **Pipeline band:** the BiLSTM was trained on a 1.0–3.0 Hz bandpassed signal; the live pipeline feeds a 0.75–3.0 Hz signal.
 
 ---
 
@@ -509,10 +550,7 @@ Windows may show a camera permission dialog the first time. If the camera access
 
 - Wang, W. et al. (2017). *Algorithmic Principles of Remote PPG*. IEEE TBME.
 - De Haan, G. & Jeanne, V. (2013). *Robust Pulse Rate From Chrominance-Based rPPG*. IEEE TBME.
-- RhythmFormer: *Extracting rPPG Signals Based on Hierarchical Temporal Periodic Transformer*. (UBFC-rPPG weights used with permission / public release).
-- X. Zhang, Z. Zhang, Y. Wang, M. Wang and B. W. -K. Ling, "An End-to-End Non-Contact Heart Rate Estimation Method Based on Facial        Videos via Continuous Tracking Model," in IEEE Transactions on Consumer Electronics, vol. 72, no. 1, pp. 1205-1207, Feb. 2026, doi:     10.1109/TCE.2025.3650004.
-keywords: {Heart rate;Feature extraction;Estimation;Videos;Skin;Monitoring;Training;Lighting;Facial features;Accuracy;rPPG;heart rate estimation;ROI detection;continuous tracking},
-
-
+- Zou et al. *RhythmFormer: Extracting Patterned rPPG Signals based on Periodic Sparse Attention*. Pattern Recognition, 2025. arXiv:2402.12788. (UBFC-rPPG weights used with permission / public release.)
+- X. Zhang, Z. Zhang, Y. Wang, M. Wang and B. W.-K. Ling, "An End-to-End Non-Contact Heart Rate Estimation Method Based on Facial Videos via Continuous Tracking Model," *IEEE Transactions on Consumer Electronics*, vol. 72, no. 1, pp. 1205–1207, Feb. 2026, doi: 10.1109/TCE.2025.3650004.
 - UBFC-rPPG Dataset: Bobbia et al., *Unsupervised skin tissue segmentation for remote photoplethysmography*, Pattern Recognition Letters, 2019.
 - MediaPipe FaceLandmarker: Google LLC. https://developers.google.com/mediapipe

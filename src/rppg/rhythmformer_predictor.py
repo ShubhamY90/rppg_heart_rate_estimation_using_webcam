@@ -240,7 +240,7 @@ class RhythmFormer(nn.Module):
 
 
 # ============================================================
-# Predictor class — use this in rppg_main.py
+# Predictor class — used by rppg_main_f.py
 # ============================================================
 
 class RhythmFormerPredictor:
@@ -248,7 +248,9 @@ class RhythmFormerPredictor:
     Loads RhythmFormer weights and runs inference.
 
     Usage:
-        rf = RhythmFormerPredictor('../UBFC-rPPG_RhythmFormer.pth')
+        from rppg_paths import RHYTHMFORMER_WEIGHTS
+        # -> models/rhythmformer/UBFC-rPPG_RhythmFormer.pth
+        rf = RhythmFormerPredictor(RHYTHMFORMER_WEIGHTS)
         rf.add_frame(bgr_frame)
         bpm = rf.predict()   # returns float or None
     """

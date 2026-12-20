@@ -1,11 +1,19 @@
+import os
+import sys
+
 import cv2
 import mediapipe as mp
 from mediapipe.tasks import python
 from mediapipe.tasks.python import vision
 
-# Load Face Landmarker model
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                                "..", "src", "rppg"))
+from rppg_paths import load_face_landmarker_bytes
+
+# Load Face Landmarker model (models/mediapipe/face_landmarker.task,
+# downloaded automatically if missing)
 base_options = python.BaseOptions(
-    model_asset_path="face_landmarker.task"
+    model_asset_buffer=load_face_landmarker_bytes()
 )
 options = vision.FaceLandmarkerOptions(
     base_options=base_options,

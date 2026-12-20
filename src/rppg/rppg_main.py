@@ -7,9 +7,11 @@ from collections import deque
 
 # ==============================
 # FIX IMPORT PATH
+# All pipeline modules (incl. forehead_and_cheeks.py) live in src/rppg/
 # ==============================
-PROJECT_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
-sys.path.insert(0, PROJECT_ROOT)
+RPPG_DIR = os.path.dirname(os.path.abspath(__file__))
+if RPPG_DIR not in sys.path:
+    sys.path.insert(0, RPPG_DIR)
 
 from forehead_and_cheeks import get_rois
 from buffer import SignalBuffer

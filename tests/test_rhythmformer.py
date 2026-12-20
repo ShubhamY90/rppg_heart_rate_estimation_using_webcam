@@ -17,14 +17,16 @@ UBFC-rPPG dataset folder structure expected:
   <dataset_root>/
       subject1/
           vid.avi
-          ground_truth.txt      ← col-0: rPPG signal  col-1: timestamp(ms)
-                                   col-2: HR(BPM)
+          ground_truth.txt      ← UBFC "DATASET_2" format: 3 rows
+                                   row-0: PPG signal  row-1: HR(BPM)
+                                   row-2: timestamp(s)
+                                   (a column layout is also accepted)
       subject2/ ...
 
-Usage:
-  python test_rhythmformer.py \
+Usage (from the repo root):
+  python tests/test_rhythmformer.py \
       --dataset   /path/to/UBFC-rPPG \
-      --weights   UBFC-rPPG_RhythmFormer.pth \
+      [--weights  models/rhythmformer/UBFC-rPPG_RhythmFormer.pth]  # default \
       [--subjects subject1 subject2 ...]   # optional filter
       [--stride   160]                     # clip stride (default = T = non-overlap)
       [--device   cpu]
@@ -47,8 +49,10 @@ from scipy.stats import pearsonr
 # ──────────────────────────────────────────────────────────────────────────────
 # Import RhythmFormer architecture from the existing predictor module
 # ──────────────────────────────────────────────────────────────────────────────
-sys.path.insert(0, os.path.join(os.path.dirname(__file__), "rppg"))
+REPO_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
+sys.path.insert(0, os.path.join(REPO_ROOT, "src", "rppg"))
 from rhythmformer_predictor import RhythmFormer  # architecture only
+from rppg_paths import RHYTHMFORMER_WEIGHTS, require_file
 
 
 # ══════════════════════════════════════════════════════════════════════════════
@@ -67,6 +71,7 @@ FREQ_HI = 3.5        # Hz  (210 BPM)
 # ══════════════════════════════════════════════════════════════════════════════
 def load_model(weights_path: str, device: str) -> torch.nn.Module:
     """Load pre-trained RhythmFormer weights into the model."""
+    require_file(weights_path, "RhythmFormer checkpoint")
     model = RhythmFormer(dim=64)
     state = torch.load(weights_path, map_location="cpu")
 
@@ -153,15 +158,22 @@ def load_ubfc_gt(gt_path: str):
     """
     Parse UBFC-rPPG ground_truth.txt.
     Returns: gt_hr  — 1-D array of HR(BPM) per video frame.
-    File columns: rPPG_signal  timestamp(ms)  HR_BPM
+
+    UBFC-rPPG DATASET_2 (the subjectN/ground_truth.txt files) stores the
+    data as 3 ROWS: PPG signal / HR(BPM) / timestamp — the same layout the
+    training notebooks read (lines[1] = HR). A per-frame column layout
+    (PPG  timestamp  HR) is still accepted as a fallback.
     """
-    data = []
     with open(gt_path, "r") as f:
-        for line in f:
-            line = line.strip()
-            if not line:
-                continue
-            parts = line.split()
+        rows = [ln.split() for ln in f if ln.strip()]
+
+    data = []
+    if len(rows) == 3 and len(rows[1]) > 3:
+        # Row layout → second row is the HR trace
+        data = [float(x) for x in rows[1]]
+    else:
+        # Column layout → third column is HR
+        for parts in rows:
             if len(parts) >= 3:
                 try:
                     data.append(float(parts[2]))   # HR column
@@ -295,14 +307,17 @@ def main():
         description="Test RhythmFormer on UBFC-rPPG  (arxiv 2402.12788)"
     )
     parser.add_argument(
-        "--dataset", type=str, required=True,
-        help="Path to the UBFC-rPPG root directory"
+        "--dataset", type=str,
+        default=os.environ.get("UBFC_DATASET_PATH"),
+        required=not os.environ.get("UBFC_DATASET_PATH"),
+        help="Path to the UBFC-rPPG root directory "
+             "(or set the UBFC_DATASET_PATH environment variable)"
     )
     parser.add_argument(
         "--weights", type=str,
-        default=os.path.join(os.path.dirname(__file__),
-                             "UBFC-rPPG_RhythmFormer.pth"),
-        help="Path to the pre-trained .pth checkpoint (default: repo root)"
+        default=RHYTHMFORMER_WEIGHTS,
+        help="Path to the pre-trained .pth checkpoint "
+             "(default: models/rhythmformer/UBFC-rPPG_RhythmFormer.pth)"
     )
     parser.add_argument(
         "--subjects", nargs="+", default=None,
